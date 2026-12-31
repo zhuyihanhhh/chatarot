@@ -56,12 +56,34 @@ function equationOfTime(utc) {
     - 1.25 * e * e * Math.sin(2 * m));
 }
 
-export function birthTime(input, astro) {
-  if (!["男", "女"].includes(input.gender)) throw new Error("请选择性别。");
-  const civil = birthDay(input, astro) + clockMinutes(input.time) * minute;
+// 钟表时间在夏令时切换日可能对应零个或两个时刻。用切换前后的偏移反查。
+let beijingFormat;
+function beijingOffset(civil) {
+  try {
+    beijingFormat ??= new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Shanghai", hourCycle: "h23",
+      year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+    });
+  } catch {
+    throw new Error("当前环境缺少历史时区数据，请手动填写 UTC 偏移。");
+  }
+  function offsetAt(utc) {
+    const p = Object.fromEntries(beijingFormat.formatToParts(utc).map(({ type, value }) => [type, Number(value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - utc;
+  }
+  const offsets = new Set([offsetAt(civil - day), offsetAt(civil + day)]);
+  const valid = [...offsets].filter(delta => offsetAt(civil - delta) === delta);
+  if (!valid.length) throw new Error("历史北京时间在此处跳时，该钟表时间不存在，请核对输入。");
+  if (valid.length > 1) throw new Error("历史北京时间在此处重复，请核对记录并手动指定 UTC 偏移。");
+  return valid[0] / (60 * minute);
+}
+
+function clockAt(civil, input) {
   let longitudeMinutes = 0, equation = 0;
+  let offset = null;
   if (input.trueSolar) {
-    const { longitude, offset } = input;
+    const { longitude } = input;
+    offset = input.historicalBeijing ? beijingOffset(civil) : input.offset;
     if (!Number.isFinite(longitude) || Math.abs(longitude) > 180) throw new Error("请填写经度，东经为正，西经为负，范围 −180 至 180。");
     if (!Number.isFinite(offset) || offset < -12 || offset > 14) throw new Error("请填写出生当时的 UTC 偏移，范围 −12 至 14 小时。");
     longitudeMinutes = 4 * (((longitude - 15 * offset + 540) % 360) - 180);
@@ -74,13 +96,30 @@ export function birthTime(input, astro) {
   const advances = timeIndex === 12 && input.dayDivide !== "current";
   const chartDate = dateOf(local + (advances ? day : 0));
   parseDate(chartDate);
-  const seconds = ((local / 1000 + 3600) % 7200 + 7200) % 7200;
+  const seconds = ((local % day + day) % day) / 1000;
+  const nearHourBoundary = Math.abs(seconds % 7200 - 3600) < 600;
+  const nearDayBoundary = input.dayDivide === "current"
+    ? Math.min(seconds, 86400 - seconds) < 600 : Math.abs(seconds - 23 * 3600) < 600;
+  let zoneHint = "";
+  if (input.trueSolar && input.byPlace && !input.historicalBeijing) {
+    try {
+      if (beijingOffset(civil) !== offset) zoneHint = "当日历史北京时间与固定 UTC+8 不同，请核对时区规则";
+    } catch {
+      zoneHint = "无法唯一确定历史北京时间，请核对当地钟表记录";
+    }
+  }
   return {
     civilDate: dateOf(civil), civilTime: timeOf(civil).slice(0, 5),
     localDate: dateOf(local), localTime: timeOf(local), chartDate, advances,
-    trueSolar: Boolean(input.trueSolar), correction, longitudeMinutes, equation,
-    timeIndex, branch: branches[timeIndex % 12], nearBoundary: Math.min(seconds, 7200 - seconds) < 600,
+    trueSolar: Boolean(input.trueSolar), correction, longitudeMinutes, equation, offset, zoneHint,
+    timeIndex, branch: branches[timeIndex % 12], nearHourBoundary, nearDayBoundary,
+    nearBoundary: nearHourBoundary || nearDayBoundary,
   };
+}
+
+export function birthTime(input, astro) {
+  if (!["男", "女"].includes(input.gender)) throw new Error("请选择性别。");
+  return clockAt(birthDay(input, astro) + clockMinutes(input.time) * minute, input);
 }
 
 export const changes = ["禄", "权", "科", "忌"];
@@ -88,6 +127,8 @@ const palaceName = name => name === "命宫" ? name : (name === "仆役" ? "交�
 
 export function buildChart(input, lib = globalThis.iztro) {
   const clock = birthTime(input, lib.astro);
+  const calibration = { ...input };
+  const birthCivil = solarDay(clock.civilDate) + clockMinutes(clock.civilTime) * minute;
   const dayDivide = input.dayDivide === "current" ? "current" : "forward";
   const natal = lib.astro.withOptions({
     type: "solar", dateStr: clock.localDate, timeIndex: clock.timeIndex, gender: input.gender,
@@ -128,10 +169,11 @@ export function buildChart(input, lib = globalThis.iztro) {
   const birth = { name: "本命", pillar: yearStem + yearBranch, index: life.index, flights: fromStem(yearStem) };
 
   function periods(date, time) {
-    const target = dateOf(solarDay(date));
-    const timeIndex = Math.floor((clockMinutes(time) + 60) / 120);
-    if (target < clock.civilDate) throw new Error("查询日期不能早于出生日期。");
-    const scope = natal.horoscope(target, timeIndex);
+    const civil = solarDay(date) + clockMinutes(time) * minute;
+    if (civil < birthCivil) throw new Error("查询时间不能早于出生时间。");
+    const target = clockAt(civil, calibration);
+    // iztro 按 timeIndex 和本盘的换日规则处理晚子时，传入校正日可避免重复进位。
+    const scope = natal.horoscope(target.localDate, target.timeIndex);
     const age = scope.age.nominalAge;
     if (age < 1 || age > 120) throw new Error("运限查询范围为虚岁 1 至 120 岁。");
     const layers = [birth];
@@ -139,7 +181,7 @@ export function buildChart(input, lib = globalThis.iztro) {
       layers.push({ name: item.name, pillar: item.heavenlyStem + item.earthlyBranch,
         index: item.index, flights: flights(item.mutagen) });
     }
-    return { age, layers, lunar: scope.lunarDate };
+    return { age, layers, lunar: scope.lunarDate, clock: target };
   }
 
   return {

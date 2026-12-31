@@ -88,6 +88,8 @@ legend { margin-bottom: 6px; }
 #place-options li:hover, #place-options li[aria-selected=true] { background: #dbeee5; color: var(--jade); }
 #place-options small { text-align: right; }
 #place-options strong { font-weight: 600; }
+#place-options .place-page { justify-content: center; color: var(--jade); font-size: 14px; }
+#scope { flex: 1 1 260px; }
 .error, #scope.error { color: var(--seal); }
 .strip { justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0 12px; }
 .tabs { gap: 24px; }
@@ -233,6 +235,7 @@ dialog .primary { margin-top: 20px; float: right; }
   .place-picker { max-width: none; }
   #birthplace { font-size: 16px; }
   #solar-fields .field, #query .field { flex: 1 1 130px; min-width: 0; }
+  #solar-fields #zone-field { flex-basis: 180px; }
   #query .primary { padding-inline: 12px; }
   .strip { gap: 5px; padding: 4px 0 10px; }
   .tabs { width: 100%; justify-content: space-between; gap: 0; }

@@ -54,6 +54,61 @@ test("真太阳时先校正再换日，临近时辰边界有提示", () => {
   assert.equal(make({ ...solar, time: "09:20" }).clock.branch, "巳");
 });
 
+test("子正换日提示覆盖午夜两侧，子初换日在 23 点提醒", () => {
+  const at = (time, dayDivide = "current") => make({ time, dayDivide }).clock;
+  for (const time of ["23:59", "00:01"]) {
+    assert.equal(at(time).nearDayBoundary, true);
+    assert.equal(at(time, "forward").nearBoundary, false);
+  }
+  assert.equal(at("23:50").nearDayBoundary, false);
+  assert.equal(at("00:10").nearDayBoundary, false);
+  assert.equal(at("23:01", "forward").nearDayBoundary, true);
+  assert.equal(at("23:01").nearHourBoundary, true);
+  assert.equal(at("09:01").nearDayBoundary, false);
+  assert.equal(make({ time: "00:15", dayDivide: "current", trueSolar: true, offset: 8, longitude: 120 }).clock.nearDayBoundary, true);
+});
+
+test("查询时间精确到分钟，出生当日不能提前一分钟", () => {
+  const c = make({ time: "16:30" });
+  assert.throws(() => c.periods("2024-02-10", "16:29"), /早于出生/);
+  assert.equal(c.periods("2024-02-10", "16:30").age, 1);
+  assert.equal(c.periods("2024-02-10", "16:31").age, 1);
+  assert.equal(c.periods("2024-02-11", "00:00").age, 1);
+});
+
+test("春节前后跨日校时，运限按查询当日重新校正，出生时刻为虚岁一岁", () => {
+  for (const [date, time, longitude, dayDivide] of [
+    ["2024-02-09", "23:55", 135, "current"], ["2024-02-10", "00:05", 120, "current"],
+    ["2024-02-09", "22:55", 135, "forward"], ["2024-02-09", "23:05", 120, "forward"],
+  ]) {
+    const options = { date, time, trueSolar: true, longitude, offset: 8, dayDivide };
+    const c = make(options);
+    const period = c.periods(date, time);
+    assert.equal(period.age, 1);
+    assert.equal(period.lunar, c.lunar);
+    assert.equal(period.layers[3].pillar, c.birth.pillar);
+    assert.deepEqual(period.clock, c.clock);
+    const later = c.periods("2025-11-01", "09:00");
+    assert.deepEqual(later.clock, make({ ...options, date: "2025-11-01", time: "09:00" }).clock);
+    assert.notEqual(later.clock.correction, c.clock.correction);
+  }
+});
+
+test("历史北京时间按公历日期计算，夏令时的跳时与重复时刻要求手动确认", () => {
+  const options = { date: "1989-07-01", time: "12:00", trueSolar: true, longitude: 120, offset: 8 };
+  const c = make({ ...options, historicalBeijing: true });
+  assert.equal(c.clock.offset, 9);
+  assert.equal(c.clock.localTime, make({ ...options, offset: 9 }).clock.localTime);
+  assert.equal(make(options).clock.offset, 8);
+  assert.match(make({ ...options, byPlace: true }).clock.zoneHint, /历史北京时间/);
+  assert.equal(make({ ...options, byPlace: true, historicalBeijing: true }).clock.zoneHint, "");
+  assert.equal(make({ ...options, byPlace: true, date: "1989-12-01" }).clock.zoneHint, "");
+  assert.equal(c.periods("1989-12-01", "12:00").clock.offset, 8);
+  assert.throws(() => make({ ...options, historicalBeijing: true, date: "1986-05-04", time: "02:30" }), /不存在/);
+  assert.throws(() => c.periods("1991-09-15", "01:30"), /重复/);
+  assert.equal(make({ ...options, trueSolar: false, historicalBeijing: true }).clock.correction, 0);
+});
+
 test("离线地名支持全名、简称、跨级和直辖地区，重名不合并", () => {
   assert.equal(new Set(regions.map(([label]) => label)).size, regions.length);
   assert.ok(regions.every(([label, lng]) => label && Number.isFinite(lng) && lng >= 73 && lng <= 136));

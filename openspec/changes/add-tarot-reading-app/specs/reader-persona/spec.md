@@ -21,7 +21,8 @@ The system SHALL always include a non-editable professional baseline in the syst
 A persona SHALL be configurable on these dimensions:
 - **school**: Rider-Waite traditional, Golden Dawn esoteric (elements, astrology, Kabbalah), Jungian psychological (archetypes, shadow), or practical coaching;
 - **reversalMethod**: opposite meaning, blocked or delayed energy, internalised energy, or contextual mixed;
-- **tone**: gentle healing, blunt and sharp, mystical and poetic, or rational and analytical;
+- **tone**: gentle, blunt, mystical, analytical, wry, conversational, quiet or playful;
+- **profile** includes a title, background, personality, voice, interaction style, reading approach, expressions to avoid, sample dialogue and a color theme. Missing fields in older personas use defaults.
 - **directness** from 1 to 5;
 - **length**: concise, standard, or detailed;
 - **address**: how the reader addresses the user;
@@ -38,10 +39,10 @@ A persona SHALL be configurable on these dimensions:
 - **THEN** input is truncated at 800 and a counter shows the limit
 
 ### Requirement: Built-in templates
-The system SHALL provide read-only templates: 温柔疗愈师, 犀利直言者, 金色黎明神秘学者, 荣格心理分析师, 实用人生教练. Each template SHALL fill every dimension, and the user SHALL be able to duplicate any template into an editable custom persona.
+The system SHALL provide nine read-only templates named 伊莉娅, 凯德, 奥瑞昂, 维瑞斯, 布兰, 薇丝珀, 梅芙, 奥德林 and 皮普. Each template SHALL include a distinct voice, reading approach, example dialogue and visual identity. The first five retain their original IDs. The user SHALL be able to duplicate any template into an editable custom persona.
 
 #### Scenario: Use template
-- **WHEN** user selects "荣格心理分析师"
+- **WHEN** user selects "维瑞斯 · 荣格心理分析师"
 - **THEN** subsequent readings use school Jungian with the template's other settings
 
 #### Scenario: Duplicate template
@@ -68,4 +69,15 @@ The system SHALL show the compiled system prompt preview for the selected person
 
 #### Scenario: Preview prompt
 - **WHEN** user opens "预览提示词"
-- **THEN** the full system prompt, including the baseline, is displayed read-only
+- **THEN** the full system prompt, including the baseline, is displayed read-only for the current draft and selected spread
+
+### Requirement: Independent trial conversation
+Users SHALL be able to try a saved persona or unsaved draft with three fixed example cards and a configured model. Requests require explicit submission. Trial conversations SHALL remain separate from readings, active selections and saved history.
+
+#### Scenario: Try another model
+- **WHEN** a user changes the trial model after asking a question
+- **THEN** any pending trial stops and the original question is available for resubmission without sending previous answers to the new model
+
+#### Scenario: No configured model
+- **WHEN** a user opens the trial panel without a usable connection
+- **THEN** the panel explains how to configure a model and local examples and prompt previews remain available

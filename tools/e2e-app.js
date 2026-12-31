@@ -68,7 +68,7 @@ window.runE2E = async () => {
     // 6. 人设管理
     $("#btnPersona").click();
     await waitFor(() => $(".pm"), 3000, "pm");
-    ok($$(".pm-list li[data-id^='tpl-']").length === 5, "5 个内置模板");
+    ok($$(".pm-list li[data-id^='tpl-']").length === 9, "9 个内置模板");
     $(".pm-list li[data-id='tpl-jungian']").click(); await sleep(50);
     $("#useBtn").click(); await sleep(50);
     ok(P.getActive().id === "tpl-jungian", "切换为荣格模板");
@@ -76,6 +76,19 @@ window.runE2E = async () => {
     const dup = P.getCustom()[0];
     ok(dup && dup.name.includes("副本") && P.getCustom().length === 1, "复制为自定义");
     $("#editBtn").click(); await sleep(50);
+    $("#f_voice").value = "只说一句，语气平实";
+    $("#previewBtn").click();
+    $("#previewSpread").value = "yearly"; $("#previewSpread").dispatchEvent(new Event("change"));
+    ok($("#previewBox").textContent.includes("12 张牌") && $("#previewBox").textContent.includes("只说一句"), "使用人设草稿和预览牌阵编译提示词");
+    $("#previewBtn").click();
+    $("#tryBtn").click();
+    $("#trialSend").click();
+    await waitFor(() => !$("#trialSend").disabled, 10000, "试聊");
+    ok($("#trialLog").textContent.includes("转变正在发生") && !P.getCustom()[0].voice.includes("只说一句"), "试聊不保存人设草稿");
+    $("#trialQuestion").value = "再解释一下";
+    $("#trialSend").click();
+    await waitFor(() => !$("#trialSend").disabled, 10000, "试聊追问");
+    ok($("#trialLog").textContent.includes("追问回应") && Hist.list().length === 1 && P.getActive().id === "tpl-jungian", "试聊追问不改变占卜记录和已选角色");
     $("#fExtra").value = "长".repeat(900); $("#f_tone").value = "blunt"; $("#fDir").value = 5;
     $("#saveBtn").click(); await sleep(50);
     const saved = P.getCustom()[0];

@@ -2,6 +2,7 @@ import * as Draw from "./draw.js";
 import { showConnections } from "./connections.js";
 import * as Hist from "./history.js";
 import * as P from "./persona.js";
+import { avatar, editorHTML, bindStudio } from "./persona-studio.js";
 import { availableModel, conversation, buildMessages, streamChat, renderMarkdown, readingOrderOf } from "./reading.js";
 
 // ---------- 工具 ----------
@@ -93,6 +94,8 @@ function refreshPersonaChip() {
   const p = P.getActive();
   $("#personaIcon").textContent = p.icon;
   $("#personaName").textContent = p.name;
+  $("#btnPersona").title = [p.name, p.title || "占卜师人设"].join(" · ");
+  $("#btnPersona").style.color = P.THEMES[p.theme][1];
 }
 $("#brand").onclick = e => { e.preventDefault(); showHome(); };
 $("#btnPersona").onclick = () => openPersonaManager();
@@ -615,13 +618,17 @@ function openSettings() {
 
 // ---------- 人设管理 ----------
 function openPersonaManager() {
-  let selId = P.getActive().id, editing = null, preview = false;
+  let selId = P.getActive().id, editing = null, cancelTrial;
 
   const render = () => {
+    cancelTrial?.();
     const tpl = P.getTemplates(), custom = P.getCustom(), all = [...tpl, ...custom];
     const sel = editing || all.find(p => p.id === selId) || tpl[0];
     const activeId = P.getActive().id;
-    const item = p => `<li class="${p.id === sel.id ? "sel" : ""}" data-id="${esc(p.id)}"><span class="ic">${esc(p.icon)}</span>${esc(p.name)}${p.id === activeId ? `<span class="tag">使用中</span>` : ""}</li>`;
+    const item = p => `<li class="${p.id === sel.id ? "sel" : ""}" data-id="${esc(p.id)}" style="--accent:${P.THEMES[p.theme][1]}">
+      <button type="button" aria-pressed="${p.id === sel.id}">${avatar(p, esc)}
+      <span class="pm-person"><b>${esc(p.name)}</b><small>${esc(p.title || "自定义占卜师")}</small></span>
+      ${p.id === activeId ? `<span class="pm-active" aria-label="使用中" title="使用中">✓</span>` : ""}</button></li>`;
     const box = openModal(`
       <div class="pm">
         <div class="pm-list">
@@ -630,16 +637,18 @@ function openPersonaManager() {
           <div class="pm-io"><button id="pmNew">新建</button><button id="pmImport">导入</button><button id="pmExport" ${custom.length ? "" : "disabled"}>导出</button></div>
           <input type="file" id="pmFile" accept=".json,application/json" hidden>
         </div>
-        <div class="pm-edit">${editorHTML(sel, !!editing)}</div>
-      </div>`, "wide");
+        <div class="pm-edit">${editorHTML(sel, !!editing, esc)}</div>
+      </div>`, "wide persona-box");
+    box.scrollTop = 0;
+    $(".pm-list .sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
     $$(".pm-list li[data-id]", box).forEach(li => li.onclick = () => {
       if (editing && !confirm("放弃未保存的修改？")) return;
-      editing = null; selId = li.dataset.id; preview = false; render();
+      editing = null; selId = li.dataset.id; render();
     });
-    $("#pmNew", box).onclick = () => { editing = { ...P.normalize({ name: "我的占卜师" }).persona, isNew: true }; preview = false; render(); };
+    $("#pmNew", box).onclick = () => { if (editing && !confirm("放弃未保存的修改？")) return; editing = { ...P.normalize({ name: "我的占卜师" }).persona, isNew: true }; render(); };
     $("#pmExport", box).onclick = () => download("tarot-personas.json", P.exportPersonas(P.getCustom()));
-    $("#pmImport", box).onclick = () => $("#pmFile", box).click();
+    $("#pmImport", box).onclick = () => { if (editing) editing = readForm(ed, editing); $("#pmFile", box).click(); };
     $("#pmFile", box).onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try {
@@ -659,7 +668,6 @@ function openPersonaManager() {
       P.removeCustom(sel.id); refreshPersonaChip(); selId = P.getActive().id; editing = null; render();
     }));
     $("#cancelBtn", ed)?.addEventListener("click", () => { editing = null; render(); });
-    $("#previewBtn", ed)?.addEventListener("click", () => { if (editing) editing = readForm(ed, editing); preview = !preview; render(); });
     $("#saveBtn", ed)?.addEventListener("click", withStorage(() => {
       const p = readForm(ed, editing);
       const saved = P.upsertCustom(p);
@@ -671,52 +679,19 @@ function openPersonaManager() {
     if (extra) extra.oninput = () => { $("#extraCount", ed).textContent = `${extra.value.length} / ${P.EXTRA_MAX}`; };
     const dir = $("#fDir", ed);
     if (dir) dir.oninput = () => { $("#dirText", ed).textContent = `${dir.value} · ${P.DIRECTNESS_TEXT[dir.value]}`; };
-    if (preview) $("#previewBox", ed).textContent = P.buildSystemPrompt(editing ? P.normalize(editing).persona : sel);
-  };
-
-  const editorHTML = (p, edit) => {
-    const D = P.DIMENSIONS;
-    const sel = (k) => edit
-      ? `<select id="f_${k}">${Object.entries(D[k].options).map(([v, o]) => `<option value="${v}" ${p[k] === v ? "selected" : ""}>${o.label}</option>`).join("")}</select>`
-      : `<span>${D[k].options[p[k]].label}</span>`;
-    const desc = k => `<div class="muted small">${esc(D[k].options[p[k]].text)}</div>`;
-    return `
-      <div class="pm-head">
-        ${edit ? `<input id="fIcon" class="icon-in" maxlength="4" value="${esc(p.icon)}"><input id="fName" maxlength="30" value="${esc(p.name)}" placeholder="名称">`
-               : `<span class="ic big">${esc(p.icon)}</span><h2>${esc(p.name)}</h2>${p.builtin ? `<span class="tag">内置模板 · 只读</span>` : ""}`}
-      </div>
-      ${edit ? `<input id="fDesc" maxlength="120" value="${esc(p.description)}" placeholder="一句话简介（可选）">` : `<p class="muted">${esc(p.description)}</p>`}
-      <details class="baseline"><summary>专业底线（固定，不可修改）</summary><pre>${esc(P.BASELINE)}</pre></details>
-      <div class="form">
-        <label>${D.school.label}</label><div>${sel("school")}${edit ? "" : desc("school")}</div>
-        <label>${D.reversalMethod.label}</label><div>${sel("reversalMethod")}${edit ? "" : desc("reversalMethod")}</div>
-        <label>${D.tone.label}</label><div>${sel("tone")}${edit ? "" : desc("tone")}</div>
-        <label>直接程度</label><div>${edit ? `<input type="range" id="fDir" min="1" max="5" step="1" value="${p.directness}"> ` : ""}<span id="dirText">${p.directness} · ${esc(P.DIRECTNESS_TEXT[p.directness])}</span></div>
-        <label>${D.length.label}</label><div>${sel("length")}</div>
-        <label>称呼</label><div>${edit ? `<input id="fAddr" maxlength="12" value="${esc(p.address)}">` : esc(p.address)}</div>
-        <label>关注点</label><div class="checks">${Object.entries(P.FOCUS).map(([k, v]) => edit
-          ? `<label><input type="checkbox" name="focus" value="${k}" ${p.focus.includes(k) ? "checked" : ""}>${esc(v.replace(/（.*）/, ""))}</label>`
-          : p.focus.includes(k) ? `<span class="tag">${esc(v.replace(/（.*）/, ""))}</span>` : "").join("")}</div>
-        <label>输出结构</label><div class="checks">${Object.entries(P.OUTPUTS).map(([k, v]) => edit
-          ? `<label><input type="checkbox" name="out" value="${k}" ${p.output[k] ? "checked" : ""}>${v.label}</label>`
-          : p.output[k] ? `<span class="tag">${v.label}</span>` : "").join("")}</div>
-        <label>人设补充</label><div>${edit
-          ? `<textarea id="fExtra" rows="4" maxlength="${P.EXTRA_MAX}" placeholder="名字、口头禅、背景、禁忌等（仅影响风格，不能突破专业底线）">${esc(p.extra)}</textarea><div class="muted small" id="extraCount">${p.extra.length} / ${P.EXTRA_MAX}</div>`
-          : `<div class="extra">${esc(p.extra) || `<span class="muted">（无）</span>`}</div>`}</div>
-      </div>
-      <div class="pm-actions">
-        ${edit ? `<button class="primary" id="saveBtn">保存</button><button id="cancelBtn">取消</button>`
-               : `<button class="primary" id="useBtn">使用此人设</button>${p.builtin ? `<button id="dupBtn">复制为自定义</button>` : `<button id="editBtn">编辑</button><button id="dupBtn">复制</button><button id="delBtn" class="danger">删除</button>`}`}
-        <button id="previewBtn">${preview ? "隐藏" : "预览"}提示词</button>
-      </div>
-      ${preview ? `<pre class="preview" id="previewBox"></pre>` : ""}`;
+    cancelTrial = bindStudio(ed, {
+      spreads: S.spreads, spread: S.spreads.find(s => s.id === session?.spreadId) || S.spread,
+      deckMap: S.deckMap, models: S.status.models, preferred: model(), esc,
+      read: () => editing ? P.normalize(readForm(ed, editing)).persona : sel,
+    });
   };
 
   const readForm = (ed, base) => ({
     ...base,
     icon: $("#fIcon", ed).value.trim() || "🔮",
     name: $("#fName", ed).value.trim() || "未命名占卜师",
-    description: $("#fDesc", ed).value.trim(),
+    description: $("#fDesc", ed).value.trim(), theme: $("#fTheme", ed).value,
+    ...Object.fromEntries(Object.keys(P.PROFILE_FIELDS).map(k => [k, $("#f_" + k, ed).value.trim()])),
     school: $("#f_school", ed).value, reversalMethod: $("#f_reversalMethod", ed).value, tone: $("#f_tone", ed).value, length: $("#f_length", ed).value,
     directness: +$("#fDir", ed).value,
     address: $("#fAddr", ed).value.trim() || "你",
@@ -725,7 +700,7 @@ function openPersonaManager() {
     extra: $("#fExtra", ed).value.slice(0, P.EXTRA_MAX),
   });
 
-  onModalClose = () => { refreshPersonaChip(); if (view.classList.contains("home")) showHome(); else if (session) $("#pp") && ($("#pp").textContent = session.turns.length ? `${session.personaIcon} ${session.personaName}` : `${P.getActive().icon} ${P.getActive().name}`); };
+  onModalClose = () => { cancelTrial?.(); refreshPersonaChip(); if (view.classList.contains("home")) showHome(); else if (session) $("#pp") && ($("#pp").textContent = session.turns.length ? `${session.personaIcon} ${session.personaName}` : `${P.getActive().icon} ${P.getActive().name}`); };
   render();
 }
 

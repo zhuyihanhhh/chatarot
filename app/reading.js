@@ -13,7 +13,7 @@ export function readingOrderOf(spread) {
   return spread.readingOrder || spread.positions.map((_, i) => i + 1);
 }
 
-export function buildUserMessage({ question, spread, cards, flipOrder, flipMode, time }, deckMap) {
+export function buildUserMessage({ question, spread, cards, flipOrder, flipMode, time }, deckMap, persona) {
   const when = time ? new Date(time) : new Date();
   const today = when.toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" });
   const order = readingOrderOf(spread);
@@ -49,12 +49,21 @@ export function buildUserMessage({ question, spread, cards, flipOrder, flipMode,
       `- ${c.reversed ? "逆位" : "正位"}关键词：${o.keywords.join("、")}`,
       `- ${c.reversed ? "逆位" : "正位"}牌义参考：${o.meaning}`,
     );
+    // 仅给需要象征分析的角色补充资料，大牌阵缩短单张资料，留出追问空间。
+    if (persona?.output.correspondences || ["golden-dawn", "jungian"].includes(persona?.school)) {
+      const long = cards.length > 7;
+      const symbols = d.symbols?.slice(0, long ? 1 : 2).map(s => s.name + "（" + s.meaning + "）");
+      if (symbols?.length) lines.push("- 图像象征：" + symbols.join("、"));
+      if (d.intro && persona.school === "golden-dawn") {
+        lines.push("- 背景资料：" + d.intro.split(/(?<=。)/).slice(0, long ? 1 : 2).join(""));
+      }
+    }
   });
   lines.push(
     ``, `# 关于顺序的解读规则`,
     `- 每张牌的含义只由「牌位 + 牌面 + 正逆位」决定；翻牌顺序不会改变任何一张牌的含义或吉凶。`,
     `- 请按上面的「建议解读顺序」组织叙事（这是该牌阵的传统阅读路径），并遵循「解读要点」中的牌位对照关系。`,
-    `- 若有「问卜者亲手翻牌的顺序」且与建议顺序不同，可在开头用一两句话温和点出问卜者最先翻开的牌——它往往是其注意力或直觉最先投向之处，可作为切入话题；但不得据此改变任何结论，也不要过度渲染。若为一次性全部翻开，则不必提及翻牌顺序。`,
+    `- 手动翻牌顺序仅作记录，不能据此推断问卜者的心理。无需复述翻牌过程。`,
     ``, `请依据以上信息进行解读。`,
   );
   return lines.join("\n");
@@ -62,8 +71,8 @@ export function buildUserMessage({ question, spread, cards, flipOrder, flipMode,
 
 export function buildMessages(reading, deckMap, persona) {
   return [
-    { role: "system", content: buildSystemPrompt(persona) },
-    { role: "user", content: buildUserMessage(reading, deckMap) },
+    { role: "system", content: buildSystemPrompt(persona, reading.cards.length) },
+    { role: "user", content: buildUserMessage(reading, deckMap, persona) },
   ];
 }
 

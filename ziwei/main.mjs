@@ -131,11 +131,21 @@ function flightTable(rows, periods = false) {
   return `<table><thead><tr><th scope="col">${periods ? "运限" : "起宫"}</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
+const utcLabel = offset => "UTC" + (offset >= 0 ? "+" : "") + Number(offset.toFixed(4));
+function boundaryHint(c) {
+  if (!c.nearBoundary) return "";
+  const kind = c.nearDayBoundary ? (c.nearHourBoundary ? "换日和时辰分界" : "换日分界") : "时辰分界";
+  return "距" + kind + "不足 10 分钟，请核对时间";
+}
+
 function updatePeriods() {
   const scope = $("scope");
   try {
     const period = chart.periods($("target-date").value, $("target-time").value);
-    scope.textContent = `${period.lunar} · 虚岁 ${period.age}`;
+    const c = period.clock;
+    scope.textContent = [period.lunar, "虚岁 " + period.age,
+      c.trueSolar && `真太阳时 ${c.localDate} ${c.localTime}（${utcLabel(c.offset)}）`,
+      `入盘 ${c.chartDate} ${c.branch}时`, boundaryHint(c), c.zoneHint].filter(Boolean).join(" · ");
     scope.classList.remove("error");
     $("period-table").innerHTML = flightTable(period.layers, true);
   } catch (err) {
@@ -147,7 +157,8 @@ function updatePeriods() {
 
 const placeInput = $("birthplace"), options = $("place-options"), placeStatus = $("place-status");
 const placeHint = placeStatus.textContent, solarTime = $("solar-time");
-let selectedPlace = null, matches = [], active = -1;
+const pageSize = 30;
+let selectedPlace = null, matches = [], active = -1, pageStart = 0;
 
 function closePlaces() {
   options.hidden = true;
@@ -164,11 +175,21 @@ function showPlaces() {
     placeStatus.textContent = placeInput.value.trim() ? "未找到地区，可换用现地名或手动校正。" : placeHint;
     return;
   }
-  placeStatus.textContent = `找到 ${matches.length} 个地区`;
-  options.innerHTML = matches.map(({ label, name }, i) => `
-    <li id="place-${i}" role="option" data-index="${i}" aria-label="${label}" aria-selected="false">
+  renderPlaces(0);
+}
+
+function renderPlaces(start) {
+  pageStart = start;
+  const end = Math.min(matches.length, start + pageSize);
+  const page = (index, label) => `<li class="place-page" role="presentation" data-page="${index}">${label}</li>`;
+  placeStatus.textContent = `找到 ${matches.length} 个地区` +
+    (matches.length > pageSize ? ` · 显示第 ${start + 1}–${end} 项，可用方向键翻页` : "");
+  options.innerHTML = (start ? page(start - pageSize, "上一页") : "") +
+    matches.slice(start, end).map(({ label, name }, i) => `
+    <li id="place-${start + i}" role="option" data-index="${start + i}" aria-label="${label}" aria-selected="false"
+        aria-posinset="${start + i + 1}" aria-setsize="${matches.length}">
       <strong>${name}</strong><small>${label.slice(0, -name.length).trim()}</small>
-    </li>`).join("");
+    </li>`).join("") + (end < matches.length ? page(end, "下一页") : "");
   options.hidden = false;
   options.scrollTop = 0;
   placeInput.setAttribute("aria-expanded", "true");
@@ -179,7 +200,7 @@ function choosePlace(index) {
   placeInput.value = selectedPlace.label;
   $("longitude").value = selectedPlace.longitude;
   $("offset").value = 8;
-  placeStatus.textContent = `东经约 ${selectedPlace.longitude.toFixed(4)}° · 北京时间（UTC+8）`;
+  placeStatus.textContent = `东经约 ${selectedPlace.longitude.toFixed(4)}°`;
   placeStatus.toggleAttribute("data-selected", true);
   solarTime.checked = true;
   closePlaces();
@@ -199,6 +220,13 @@ placeInput.onclick = () => { if (options.hidden) showPlaces(); };
 placeInput.onblur = closePlaces;
 options.onmousedown = event => event.preventDefault();
 options.onclick = event => {
+  const page = event.target.closest("[data-page]");
+  if (page) {
+    active = -1;
+    placeInput.removeAttribute("aria-activedescendant");
+    renderPlaces(Number(page.dataset.page));
+    return;
+  }
   const option = event.target.closest("[data-index]");
   if (option) choosePlace(Number(option.dataset.index));
 };
@@ -216,10 +244,11 @@ placeInput.onkeydown = event => {
     if (options.hidden) showPlaces();
     if (options.hidden) return;
     event.preventDefault();
-    if (active >= 0) options.children[active].setAttribute("aria-selected", "false");
-    if (event.key === "ArrowDown") active = (active + 1) % matches.length;
-    else active = active <= 0 ? matches.length - 1 : active - 1;
-    const option = options.children[active];
+    if (active >= 0) $("place-" + active).setAttribute("aria-selected", "false");
+    if (active < 0) active = event.key === "ArrowDown" ? pageStart : (pageStart || matches.length) - 1;
+    else active = (active + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
+    if (active < pageStart || active >= pageStart + pageSize) renderPlaces(Math.floor(active / pageSize) * pageSize);
+    const option = $("place-" + active);
     option.setAttribute("aria-selected", "true");
     placeInput.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
@@ -237,6 +266,7 @@ function birthInput() {
     gender: inputs.gender.value, calendar: inputs.calendar.value,
     date: [$("year").value, $("month").value, $("day").value].join("-"), leap: $("leap").checked,
     time: $("time").value, dayDivide: $("divide").value, trueSolar: solarTime.checked,
+    byPlace, historicalBeijing: byPlace && $("zone-rule").value === "historical",
     longitude: byPlace ? selectedPlace?.longitude : $("longitude").valueAsNumber,
     offset: byPlace ? 8 : $("offset").valueAsNumber,
   };
@@ -244,6 +274,7 @@ function birthInput() {
 
 function previewTime() {
   const preview = $("time-preview"), error = $("birth-error");
+  $("zone-field").hidden = !solarTime.checked || birth.elements.locationMode.value !== "search";
   $("result").hidden = true;
   let c;
   try {
@@ -264,10 +295,11 @@ function previewTime() {
   const notes = [];
   if (c.localDate !== c.civilDate) notes.push("校正后跨日");
   if (c.advances) notes.push("子初换日，按次日入盘");
-  if (c.nearBoundary) notes.push("距时辰分界不足 10 分钟，请核对出生时间");
+  if (c.nearBoundary) notes.push(boundaryHint(c));
+  if (c.zoneHint) notes.push(c.zoneHint);
   preview.innerHTML = `<dl>
     <div><dt>钟表时间（公历）</dt><dd>${c.civilDate} ${c.civilTime}</dd></div>
-    ${c.trueSolar ? `<div><dt>校正量</dt><dd>${delta}</dd></div>
+    ${c.trueSolar ? `<div><dt>校正量（${utcLabel(c.offset)}）</dt><dd>${delta}</dd></div>
     <div><dt>真太阳时</dt><dd>${c.localDate} ${c.localTime}</dd></div>` : ""}
     <div><dt>入盘日期与时辰</dt><dd>${c.chartDate} · ${c.branch}时</dd></div>
   </dl>${notes.length ? `<p>${notes.join(" · ")}</p>` : ""}`;
@@ -287,11 +319,12 @@ function calculate() {
   const notes = [];
   if (c.trueSolar) {
     if (birth.elements.locationMode.value === "search") notes.push(selectedPlace.label);
-    notes.push(`真太阳时 ${c.localDate} ${c.localTime}（经度差 ${c.longitudeMinutes.toFixed(1)} 分，均时差 ${c.equation.toFixed(1)} 分）`);
+    notes.push(`真太阳时 ${c.localDate} ${c.localTime}（${utcLabel(c.offset)}，经度差 ${c.longitudeMinutes.toFixed(1)} 分，均时差 ${c.equation.toFixed(1)} 分）`);
   } else notes.push(`钟表时间 ${c.civilDate} ${c.civilTime}`);
   if (c.advances) notes.push("子初换日，按次日入盘");
   $("calibration").textContent = notes.join(" · ");
   $("result").hidden = false;
+  $("target-date").min = c.civilDate;
   showTab($("tab-chart"));
   renderBoard();
   $("flight-table").innerHTML = flightTable([chart.birth, ...chart.palaces]);

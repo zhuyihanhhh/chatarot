@@ -74,6 +74,12 @@
           <p>填写出生当时的时区，含夏令时。</p>
         </div>
         <label class="check solar-switch"><input id="solar-time" type="checkbox" aria-controls="time-preview">使用真太阳时</label>
+        <label class="field" id="zone-field" hidden>北京时间规则
+          <select id="zone-rule">
+            <option value="fixed">固定 UTC+8</option>
+            <option value="historical">历史时区（含夏令时）</option>
+          </select>
+        </label>
       </div>
       <div class="review">
         <div id="time-preview" role="status" aria-atomic="true"></div>
@@ -108,7 +114,7 @@
       <section id="periods" role="tabpanel" aria-labelledby="tab-periods" hidden>
         <form id="query" autocomplete="off" novalidate>
           <label class="field">查询日期（公历）<input type="date" id="target-date" min="1900-01-01" max="2100-12-31" required></label>
-          <label class="field">时间<input type="time" id="target-time" required></label>
+          <label class="field">当地钟表时间<input type="time" id="target-time" required></label>
           <button class="primary" type="submit">查询<i class="icon next"></i></button>
           <p id="scope" role="status"></p>
         </form>
@@ -121,8 +127,8 @@
     <h2 id="rules-title">排盘规则</h2>
     <dl>
       <dt>历法与换日</dt><dd>公历与农历换算采用中国历法，正月初一换年。闰月初一至十五按本月，十六起按次月安命身宫。子初在 23:00 换日，子正在 00:00 换日。</dd>
-      <dt>真太阳时</dt><dd>填写出生时当地的钟表时间，不要预先校正。选中出生地后，按经度差和近似均时差自动校正，再按子时规则确定入盘日期。取消勾选则使用原钟表时间。运限查询时间按输入的当地时间计算。</dd>
-      <dt>出生地</dt><dd>离线地名库（tmap-citycoordinate 1.0.1，2023 年）采用地区代表经度，默认北京时间 UTC+8。地名变更、历史时区或夏令时可能造成偏差，可手动校正。计算不需要纬度。</dd>
+      <dt>真太阳时</dt><dd>出生和运限都填写当地钟表时间。启用真太阳时后，两者使用同一地点，分别按各自日期计算经度差和均时差，再按子时规则换日。关闭则都按钟表时间计算。</dd>
+      <dt>出生地</dt><dd>离线地名库（tmap-citycoordinate 1.0.1，2023 年）采用地区代表经度，默认固定 UTC+8。选择历史时区后，浏览器按 Asia/Shanghai 的历史记录分别计算出生与查询时的偏移。其他地区或特殊记录请用手动校正，手填偏移对两次计算都生效。</dd>
       <dt>安星与飞化</dt><dd>采用 iztro 通用安星及十干四化表。命主取命宫地支，身主取年支。↓ 表示本宫自化，↑ 表示对宫引化。空宫不移入对宫主星。杂曜、亮度、四化与其他流派可能不同。</dd>
       <dt>运限</dt><dd>虚岁按农历年计算，查询范围为 1 至 120 虚岁。起大限前列童限。流年按太岁地支定位，流月、流日、流时取各层命宫。</dd>
     </dl>

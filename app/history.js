@@ -2,14 +2,14 @@
 const KEY = "tarot.history", MAX = 200;
 
 export function list() {
-  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+  const arr = JSON.parse(localStorage.getItem(KEY) || "[]");
+  if (!Array.isArray(arr)) throw new Error("占卜记录格式损坏，已保留原数据");
+  return arr;
 }
 
 function write(arr) {
-  for (;;) {
-    try { localStorage.setItem(KEY, JSON.stringify(arr.slice(0, MAX))); return; }
-    catch (e) { if (arr.length <= 1) throw e; arr = arr.slice(0, Math.floor(arr.length * .8)); }
-  }
+  // setItem 失败时保留旧值，交由界面提示用户处理配额或访问权限。
+  localStorage.setItem(KEY, JSON.stringify(arr.slice(0, MAX)));
 }
 
 export function save(entry) {

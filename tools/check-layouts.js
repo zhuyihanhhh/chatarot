@@ -11,7 +11,7 @@ window.checkLayouts = async () => {
     const bad = [];
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
-      if (b.card.left < table.left - 1 || b.card.right > table.right + 1 || b.label.bottom > table.bottom + 2) bad.push(`${i + 1}出界`);
+      if ([b.card, b.label].some(r => r.left < table.left - 1 || r.right > table.right + 1 || r.top < table.top - 1 || r.bottom > table.bottom + 1)) bad.push(`${i + 1}出界`);
       for (let j = 0; j < boxes.length; j++) {
         if (i === j || b.rot || boxes[j].rot) continue;
         if (j > i && inter(b.card, boxes[j].card) > 4) bad.push(`${i + 1}与${j + 1}牌重叠`);

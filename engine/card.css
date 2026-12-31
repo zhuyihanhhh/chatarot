@@ -1,3 +1,4 @@
+@import url("./motion.css");
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {
@@ -20,7 +21,7 @@ body {
   background: radial-gradient(circle at var(--gx,50%) var(--gy,30%), rgba(255,255,255,.3), rgba(255,255,255,0) 45%);
   mix-blend-mode: soft-light;
 }
-.hint { margin-top: 18px; font-size: 13px; letter-spacing: 2px; opacity: .6; }
+.hint { margin-top: 18px; font-size: 13px; opacity: .7; text-align: center; }
 .nav { position: fixed; top: 14px; left: 18px; font-size: 13px; letter-spacing: 1px; }
 .nav a { color: #e9dcb5; opacity: .7; text-decoration: none; }
 .nav a:hover { opacity: 1; }
@@ -61,7 +62,11 @@ body {
 .info-hidden .card { height: min(84vh, 150vw); }
 @media (max-width: 900px) {
   body.with-info { overflow: auto; display: block; }
-  .ci-page { flex-direction: column; height: auto; gap: 24px; padding-top: 50px; }
-  .with-info .card { height: min(78vh, 150vw); }
+  .ci-page { flex-direction: column; height: auto; gap: 18px; padding: 50px 10px 24px; }
+  .ci-col { width: 100%; }
+  .with-info .card { height: min(60svh, 136vw); min-height: 0; }
+  .ci-page:has(.motion-toggle[aria-expanded=true]) .card { height: min(37svh, 115vw); }
   .card-info { width: min(560px, 94vw); max-height: none; }
+  .nav { position: absolute; }
+  .info-hidden .card { height: min(80svh, 140vw); }
 }

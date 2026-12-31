@@ -67,39 +67,72 @@ export function buildMessages(reading, deckMap, persona) {
   ];
 }
 
-// 流式请求；onDelta({ content, reasoning }) 每收到增量调用一次
-export async function streamChat({ messages, model, signal, onDelta }) {
+export function availableModel(status, selected) {
+  const usable = status.models.filter(m => m.hasKey);
+  return usable.find(m => m.key === selected) || usable.find(m => m.key === status.default) || usable[0] || null;
+}
+
+// 历史记录只保留最初的提示词作为基准。重新构造上下文，跳过没有有效回答的轮次。
+export function conversation(sess, pending = false) {
+  const messages = sess.messages.slice(0, 2);
+  sess.turns.forEach((turn, i) => {
+    const last = pending && i === sess.turns.length - 1;
+    if (!last && (turn.error || !turn.content?.trim())) return;
+    if (turn.q) messages.push({ role: "user", content: turn.q });
+    if (!last) messages.push({ role: "assistant", content: turn.content });
+  });
+  return messages;
+}
+
+// 流式请求；onDelta 收到的是截至本次更新的累计内容。
+export async function streamChat({ messages, model, origin, signal, onDelta }) {
   const r = await fetch("/api/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, model }), signal,
+    body: JSON.stringify({ messages, model, origin }), signal,
   });
   if (!r.ok) {
-    let msg = `HTTP ${r.status}`;
-    try { msg = (await r.json()).error || msg; } catch {}
-    throw new Error(msg);
+    const body = await r.json().catch(() => ({}));
+    throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { code: body.code });
   }
+  if (!r.body) throw new Error("模型未返回内容，请重试");
   const reader = r.body.getReader(), dec = new TextDecoder();
-  let buf = "", content = "", reasoning = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") return { content, reasoning };
-      let j; try { j = JSON.parse(data); } catch { continue; }
-      if (j.error) throw new Error(typeof j.error === "string" ? j.error : j.error.message);
-      const d = j.choices?.[0]?.delta || {};
-      const rc = d.reasoning_content || (typeof d.reasoning === "string" ? d.reasoning : "");
-      if (rc) reasoning += rc;
-      if (d.content) content += d.content;
-      if (rc || d.content) onDelta({ content, reasoning });
+  let buf = "", content = "", reasoning = "", finished = false, doneMarker = false;
+  function consume(line) {
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data) return;
+    if (data === "[DONE]") { doneMarker = true; return; }
+    let j;
+    try { j = JSON.parse(data); } catch { throw new Error("解读数据不完整，请重试"); }
+    if (j.error) throw new Error(typeof j.error === "string" ? j.error : j.error.message || "模型返回错误");
+    const choice = j.choices?.[0], d = choice?.delta || {};
+    const rc = d.reasoning_content || (typeof d.reasoning === "string" ? d.reasoning : "");
+    if (rc) reasoning += rc;
+    if (d.content) content += d.content;
+    if (rc || d.content) onDelta({ content, reasoning });
+    if (choice?.finish_reason) {
+      if (choice.finish_reason !== "stop") throw new Error("回答未完成（" + choice.finish_reason + "）");
+      finished = true;
     }
   }
-  return { content, reasoning };
+  try {
+    while (!doneMarker) {
+      const { value, done } = await reader.read();
+      buf += dec.decode(value, { stream: !done });
+      const lines = buf.split("\n");
+      buf = done ? "" : lines.pop();
+      for (const line of lines) {
+        consume(line.trim());
+        if (doneMarker) break;
+      }
+      if (done) break;
+    }
+    if (!doneMarker && !finished) throw new Error("连接提前结束，回答不完整，请重试");
+    if (!content.trim()) throw new Error("模型未返回正文，请重试");
+    return { content, reasoning };
+  } finally {
+    reader.cancel().catch(() => {});
+  }
 }
 
 // ---------- 轻量 Markdown ----------

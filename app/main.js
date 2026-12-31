@@ -1,7 +1,8 @@
 import * as Draw from "./draw.js";
+import { showConnections } from "./connections.js";
 import * as Hist from "./history.js";
 import * as P from "./persona.js";
-import { buildMessages, streamChat, renderMarkdown, readingOrderOf } from "./reading.js";
+import { availableModel, conversation, buildMessages, streamChat, renderMarkdown, readingOrderOf } from "./reading.js";
 
 // ---------- 工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -13,42 +14,77 @@ const SUIT = { wands: "权杖", cups: "圣杯", swords: "宝剑", pentacles: "�
 const CARD_RATIO = 1086 / 1810;
 
 // ---------- 状态 ----------
+function readSettings() {
+  try { return JSON.parse(localStorage.getItem("tarot.settings")); }
+  catch { return null; }
+}
 const S = {
   deck: [], deckMap: {}, spreads: [], status: { hasKey: false, models: [], default: null },
-  settings: Object.assign({ allowReversed: true, model: "" }, JSON.parse(localStorage.getItem("tarot.settings") || "{}")),
+  settings: Object.assign({ allowReversed: true, model: "" }, readSettings()),
   spread: null, question: "",
   instances: [],
 };
-const saveSettings = () => localStorage.setItem("tarot.settings", JSON.stringify(S.settings));
+const saveSettings = () => {
+  try { localStorage.setItem("tarot.settings", JSON.stringify(S.settings)); }
+  catch { toast("设置仅本次生效，未能保存"); }
+};
 // 当前模型：用户选择（须存在且已配置 Key）→ models.json 的 default
 const findModel = key => S.status.models.find(m => m.key === key);
-const currentModel = () => {
-  const pick = findModel(S.settings.model);
-  return pick && pick.hasKey ? pick : findModel(S.status.default) || S.status.models.find(m => m.hasKey) || null;
-};
+const currentModel = () => availableModel(S.status, S.settings.model);
 const model = () => currentModel()?.key || "";
 const modelLabel = key => { const m = findModel(key); return m ? `${m.providerName} · ${m.name}` : key || "未选择"; };
 const canRead = () => !!currentModel()?.hasKey;
 
-function cleanupInstances() { for (const i of S.instances) i.destroy(); S.instances = []; }
+let tableObserver, refreshTable;
+function storageWarning(err) {
+  toast(err.name === "QuotaExceededError" ? "本地空间不足，未保存。请清理或导出旧记录后重试。" : "无法访问本地存储，请检查浏览器权限或本地数据。", 5000);
+}
+
+function withStorage(action) {
+  return (...args) => {
+    try { return action(...args); }
+    catch (err) { storageWarning(err); }
+  };
+}
+function cleanupInstances() {
+  tableObserver?.disconnect();
+  tableObserver = null;
+  refreshTable = null;
+  for (const i of S.instances) i.destroy();
+  S.instances = [];
+  if ($("#zc")) closeModal();
+  abortCtl?.abort();
+  abortCtl = null;
+  session = null;
+}
 
 const rigLoads = {};
 function loadRig(stem) {
   if (Live2DCard.rigs[stem]) return Promise.resolve();
   return rigLoads[stem] ||= new Promise((res, rej) => {
     const s = document.createElement("script"); s.src = `../engine/rigs/${stem}.js`;
-    s.onload = res; s.onerror = () => rej(new Error("rig 加载失败 " + stem)); document.head.appendChild(s);
+    s.onload = res;
+    s.onerror = () => { delete rigLoads[stem]; s.remove(); rej(new Error("rig 加载失败 " + stem)); };
+    document.head.appendChild(s);
   });
 }
 
-async function mountCard(el, card, { rotate = 0, meshScale = 2, maxDpr = 1.5 } = {}) {
+async function mountCard(el, card, { rotate = 0, meshScale = 2, maxDpr = 1.5, zoom = false } = {}) {
   await loadRig(card.stem);
+  if (!el.isConnected) return;
   const inst = Live2DCard.mount(el, {
     stem: card.stem, img: `../assets/cards/${card.stem}.jpg`, baked: `../assets/baked/${card.stem}`,
     reversed: card.reversed, rotate, meshScale, maxDpr,
-    onReady: () => el.classList.add("live"),
+    onDraw: () => el.classList.add("live"),
+    onContextLost: () => el.classList.remove("live"),
+    onError: err => {
+      S.instances = S.instances.filter(i => i !== inst);
+      if (zoom && el.isConnected) toast("动效不可用，已显示原图");
+      console.warn(err.message);
+    },
   });
   S.instances.push(inst);
+  if (!zoom && $("#zc")) inst.pause();
   return inst;
 }
 
@@ -60,7 +96,7 @@ function refreshPersonaChip() {
 }
 $("#brand").onclick = e => { e.preventDefault(); showHome(); };
 $("#btnPersona").onclick = () => openPersonaManager();
-$("#btnHistory").onclick = () => openHistory();
+$("#btnHistory").onclick = withStorage(openHistory);
 $("#btnSettings").onclick = () => openSettings();
 
 // ---------- 模态框 ----------
@@ -108,7 +144,7 @@ function showHome() {
       <h1>✶ 塔罗之间 ✶</h1>
       <p class="sub">Rider–Waite–Smith · Pam-A 1909 · Live2D</p>
     </section>
-    ${S.status.error ? `<div class="banner">${esc(S.status.error)}</div>` : canRead() ? "" : `<div class="banner">还没有可用的 AI 模型：可以正常抽牌，但无法 AI 解读。请在项目根目录 <code>models.json</code> 中启用模型，并在 <code>.env</code> 中填写对应厂商的 API Key（如 <code>DEEPSEEK_API_KEY=sk-...</code>），然后重启服务。</div>`}
+    ${S.status.error ? `<div class="banner">${esc(S.status.error)}</div>` : canRead() ? "" : `<div class="banner">现在可以正常抽牌。需要 AI 解读时，<button id="quickConnect">选择本地 CLI、LM Studio 或配置 API Key</button>。</div>`}
     <nav class="cats">${Object.entries(CATEGORIES).map(([k, v]) => `<button class="cat ${k === homeCat ? "on" : ""}" data-cat="${k}">${v}</button>`).join("")}</nav>
     <section class="spreads">
       ${S.spreads.map(sp => `
@@ -136,7 +172,9 @@ function showHome() {
     $$(".cat", view).forEach(x => x.classList.toggle("on", x === b));
     $$(".spread", view).forEach(x => x.classList.toggle("hidden", homeCat !== "all" && x.dataset.cat !== homeCat));
   });
+  $("#quickConnect")?.addEventListener("click", openSettings);
   $("#pickPersona").onclick = e => { e.preventDefault(); openPersonaManager(); };
+  $("#q").oninput = e => { S.question = e.target.value; };
   $("#go").onclick = () => { S.question = $("#q").value; startRitual(); };
 }
 
@@ -204,8 +242,11 @@ async function startRitual() {
   });
 
   await shufflePhase();
+  if (!stage.isConnected) return;
   await cutPhase();
+  if (!stage.isConnected) return;
   const cards = await pickPhase();
+  if (!stage.isConnected) return;
   showTable({ id: "r-" + Date.now().toString(36), time: Date.now(), spreadId: S.spread.id, question: S.question, cards, turns: [], messages: null });
 }
 
@@ -222,22 +263,23 @@ function shortName(spread, i, time) {
 
 function layoutTable(table, spread) {
   const W = table.clientWidth - 24, H = table.clientHeight - 24, [sw, sh] = spread.size;
-  const gx = 1.2, gy = 1.12, labelH = 26;
+  const gx = 1.2, labelH = 24;
   const byW = W / (((sw - 1) * gx + 1) * CARD_RATIO);
-  const byH = (H - labelH) / ((sh - 1) * gy + 1);
-  const ch = Math.max(90, Math.min(byW, byH, spread.positions.length === 1 ? 560 : 420)), cw = ch * CARD_RATIO;
-  const totalW = ((sw - 1) * gx + 1) * cw, totalH = ((sh - 1) * gy + 1) * ch;
-  const ox = (table.clientWidth - totalW) / 2, oy = Math.max(12, (table.clientHeight - totalH - labelH) / 2);
+  const byH = H / sh - labelH;
+  const ch = Math.max(1, Math.min(byW, byH, spread.positions.length === 1 ? 560 : 420)), cw = ch * CARD_RATIO;
+  const pitch = ch + labelH;
+  const ox = (table.clientWidth - ((sw - 1) * gx + 1) * cw) / 2;
+  const oy = (table.clientHeight - sh * pitch) / 2;
+  table.classList.toggle("compact-labels", cw < 80);
   $$(".slot", table).forEach((el, i) => {
     const p = spread.positions[i];
-    Object.assign(el.style, { left: ox + p.x * cw * gx + "px", top: oy + p.y * ch * gy + "px", width: cw + "px", height: ch + "px" });
+    Object.assign(el.style, { left: ox + p.x * cw * gx + "px", top: oy + p.y * pitch + "px", width: cw + "px", height: ch + "px" });
   });
   table.style.setProperty("--ch", ch + "px");
 }
 
 function showTable(sess, { revealAll = false } = {}) {
   cleanupInstances();
-  if (abortCtl) abortCtl.abort();
   session = sess;
   const spread = S.spreads.find(s => s.id === sess.spreadId);
   view.className = "view table-view";
@@ -257,7 +299,7 @@ function showTable(sess, { revealAll = false } = {}) {
                 <div class="face front"><img class="still ${c.reversed ? "rev" : ""}" src="../assets/cards/${c.stem}.jpg" alt=""></div>
               </div>
             </div>
-            <div class="slot-label ${p.rot ? "above" : ""}">${i + 1} · ${esc(shortName(spread, i, sess.time))}</div>
+            <div class="slot-label ${p.rot ? "above" : ""}" title="${esc(shortName(spread, i, sess.time))}">${spread.months ? esc(shortName(spread, i, sess.time)) : `${i + 1}<span> · ${esc(shortName(spread, i, sess.time))}</span>`}</div>
           </div>`;
         }).join("")}
       </div>
@@ -278,7 +320,8 @@ function showTable(sess, { revealAll = false } = {}) {
   const table = $("#table");
   const relayout = () => layoutTable(table, spread);
   relayout();
-  new ResizeObserver(relayout).observe(table);
+  tableObserver = new ResizeObserver(relayout);
+  tableObserver.observe(table);
   const pp = $("#pp");
   const updPersona = () => { const p = sess.personaName && sess.turns.length ? { icon: sess.personaIcon || "", name: sess.personaName } : P.getActive(); pp.textContent = `${p.icon} ${p.name}`; };
   updPersona();
@@ -292,12 +335,20 @@ function showTable(sess, { revealAll = false } = {}) {
     el.onmouseenter = () => showTip(el, i);
     el.onmouseleave = () => $("#tip").classList.add("hidden");
   });
-  $("#revealAll").onclick = async () => { for (const i of order) if (!isRevealed(i)) { reveal(i); await sleep(260); } };
+  const revealButton = $("#revealAll");
+  revealButton.onclick = async () => {
+    revealButton.disabled = true;
+    for (const i of order) {
+      if (!table.isConnected) return;
+      if (!isRevealed(i)) { reveal(i); await sleep(260); }
+    }
+  };
   $("#newReading").onclick = () => { S.spread = spread; S.question = sess.question || ""; showHome(); };
 
   function isRevealed(i) { return $(`.slot[data-i="${i}"]`, table).classList.contains("revealed"); }
   function markNext() {
     const next = order.find(i => !isRevealed(i));
+    if (next == null) revealButton.disabled = true;
     $$(".slot", table).forEach(el => el.classList.toggle("next", +el.dataset.i === next));
   }
   function reveal(i, { manual = false } = {}) {
@@ -336,16 +387,21 @@ function showTable(sess, { revealAll = false } = {}) {
     $("#cardList").innerHTML = `<ol>${items.join("")}</ol>`;
   }
 
+  refreshTable = () => { if (table.isConnected) renderReadCtl(); };
   function renderReadCtl() {
     const ctl = $("#readCtl"), all = spread.positions.every((_, i) => isRevealed(i));
     if (sess.turns.length) {
-      ctl.innerHTML = `<form id="fu" class="followup"><textarea id="fuq" rows="2" maxlength="500" placeholder="继续追问占卜师…（Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="fuBtn">追问</button></form>`;
+      if (!sess.turns[0].content || sess.turns[0].error) { ctl.replaceChildren(); return; }
+      const draft = $("#fuq")?.value || "";
+      ctl.innerHTML = `<p class="muted small">本次模型：${esc(modelLabel(sess.model))}</p><form id="fu" class="followup"><textarea id="fuq" rows="2" maxlength="500" placeholder="继续追问占卜师…（Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="fuBtn">追问</button></form>`;
       const ta = $("#fuq"), form = $("#fu");
-      ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
-      form.onsubmit = e => { e.preventDefault(); const q = ta.value.trim(); if (!q || abortCtl) return; ta.value = ""; followUp(q); };
+      ta.value = draft;
+      $("#fuBtn").disabled = !!abortCtl;
+      ta.onkeydown = e => { if (!e.isComposing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
+      form.onsubmit = e => { e.preventDefault(); const q = ta.value.trim(); if (!q || abortCtl) return; followUp(q); };
       return;
     }
-    if (!canRead()) { ctl.innerHTML = `<p class="muted">没有可用的 AI 模型（见 models.json / .env），无法 AI 解读。可悬停或点击牌面查看牌义。</p>`; return; }
+    if (!canRead()) { ctl.innerHTML = `<p class="muted">在顶部「设置」中选择本地 CLI、LM Studio 或配置 API Key 即可解读。可悬停或点击牌面查看牌义。</p>`; return; }
     ctl.innerHTML = all
       ? `<button class="primary big wide" id="readBtn">请占卜师解读</button><p class="muted small">模型：${esc(modelLabel(model()))}（可在「设置」中切换）</p>`
       : `<p class="muted">点击牌面逐张翻开，或点「全部翻开」。全部翻开后即可请占卜师解读。</p>`;
@@ -361,8 +417,9 @@ function showTable(sess, { revealAll = false } = {}) {
     return `<div class="turn" data-k="${k}">
       ${t.q ? `<div class="q">${esc(t.q)}</div>` : ""}
       ${t.reasoning ? `<details class="reasoning"><summary>思考过程</summary><div>${esc(t.reasoning)}</div></details>` : ""}
-      <div class="a md">${t.content ? renderMarkdown(t.content) : t.error ? "" : `<span class="dots">占卜师正在凝视牌面</span>`}</div>
-      ${t.error ? `<div class="err">解读失败：${esc(t.error)} <button class="retry" data-k="${k}">重试</button></div>` : ""}
+      <div class="a md">${t.content ? renderMarkdown(t.content) : t.streaming ? `<span class="dots">占卜师正在凝视牌面</span>` : ""}</div>
+      ${t.error ? `<div class="err">解读失败：${esc(t.error)}</div>` : ""}
+      ${(t.error || (t.stopped && !t.content)) && k === sess.turns.length - 1 ? `<button class="retry" data-k="${k}">重试</button>` : ""}
       ${t.streaming ? `<button class="stop" data-k="${k}">停止</button>` : ""}
       ${t.stopped ? `<div class="muted small">（已停止生成）</div>` : ""}
     </div>`;
@@ -375,53 +432,80 @@ function showTable(sess, { revealAll = false } = {}) {
   }
   function bindTurnButtons() {
     $$(".stop", view).forEach(b => b.onclick = () => abortCtl && abortCtl.abort());
-    $$(".retry", view).forEach(b => b.onclick = () => runTurn(+b.dataset.k));
+    $$(".retry", view).forEach(b => b.onclick = () => { const k = +b.dataset.k; if (k === sess.turns.length - 1 && confirmModel()) runTurn(k); });
+  }
+
+  // 历史记录缺少来源或原目标失效时，必须先确认新的发送目标。
+  function confirmModel() {
+    if (abortCtl || !table.isConnected) return false;
+    const existing = sess.turns.length > 0;
+    const key = existing ? sess.model : S.settings.model;
+    const bound = findModel(key);
+    if (existing && bound?.hasKey && sess.origin && bound.origin === sess.origin) return true;
+    const next = existing && bound?.hasKey ? bound : currentModel();
+    if (!next) { toast("请在设置中刷新模型并选择可用模型"); return false; }
+    if (existing || (key && key !== next.key)) {
+      const from = (key || "未记录模型") + (sess.origin ? " " + sess.origin : "");
+      if (!confirm(`原目标：${from}\n新目标：${next.key} ${next.origin}\n确认将问题、牌面和本次对话发送到新目标？`)) return false;
+    }
+    sess.model = next.key;
+    sess.origin = next.origin;
+    return true;
   }
 
   function startReading() {
+    if (sess.turns.length || !confirmModel()) return;
     const persona = P.getActive();
-    sess.personaName = persona.name; sess.personaIcon = persona.icon; sess.model = model();
+    sess.personaName = persona.name; sess.personaIcon = persona.icon;
     const n = spread.positions.length, m = sess.flipOrder.length;
     sess.flipMode = m === 0 ? "auto" : m === n ? "manual" : "mixed";
     sess.messages = buildMessages({ question: sess.question, spread, cards: sess.cards, flipOrder: sess.flipOrder, flipMode: sess.flipMode, time: sess.time }, S.deckMap, persona);
     sess.turns.push({ content: "", reasoning: "" });
-    renderReadCtl(); renderTurns(); runTurn(sess.turns.length - 1);
+    renderTurns(); runTurn(0);
   }
   function followUp(q) {
-    if (sess.messages.length > 2 && sess.messages[sess.messages.length - 1].role === "user") sess.messages.pop();
-    sess.messages.push({ role: "user", content: q });
+    if (!confirmModel()) return;
+    $("#fuq").value = "";
     sess.turns.push({ q, content: "", reasoning: "" });
     renderTurns(); runTurn(sess.turns.length - 1);
   }
 
   async function runTurn(k) {
+    if (abortCtl || !table.isConnected || k !== sess.turns.length - 1) return;
     const t = sess.turns[k];
     Object.assign(t, { content: "", reasoning: "", error: null, stopped: false, streaming: true });
-    // messages 末尾若是该轮旧的 assistant，先移除
-    if (sess.messages[sess.messages.length - 1].role === "assistant") sess.messages.pop();
     updateTurn(k);
     const turnsEl = $("#turns");
     abortCtl = new AbortController();
+    renderReadCtl();
+    const { signal } = abortCtl;
     let pending = false;
     try {
       await streamChat({
-        messages: sess.messages, model: findModel(sess.model)?.hasKey ? sess.model : model(), signal: abortCtl.signal,
+        messages: conversation(sess, true), model: sess.model, origin: sess.origin, signal,
         onDelta: ({ content, reasoning }) => {
           t.content = content; t.reasoning = reasoning;
           if (pending) return; pending = true;
           requestAnimationFrame(() => {
+            if (!table.isConnected || !t.streaming) return;
             pending = false; updateTurn(k);
             const panel = $("#panel"); if (panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight < 160) panel.scrollTop = panel.scrollHeight;
           });
         },
       });
     } catch (err) {
-      if (err.name === "AbortError") t.stopped = true; else t.error = err.message;
+      if (err.name === "AbortError") t.stopped = true;
+      else {
+        t.error = err.message;
+        if (err.code === "MODEL_UNAVAILABLE") await refreshStatus();
+      }
     }
-    abortCtl = null; t.streaming = false;
-    if (t.content) sess.messages.push({ role: "assistant", content: t.content });
+    t.streaming = false;
+    if (!table.isConnected) return;
+    abortCtl = null;
+    sess.messages = conversation(sess);
     updateTurn(k);
-    if (session === sess && !t.error && t.content) { Hist.save(sess); }
+    if (session === sess && !t.error && t.content) withStorage(Hist.save)(sess);
     renderReadCtl();
     if (turnsEl) $("#panel").scrollTop = $("#panel").scrollHeight;
   }
@@ -434,6 +518,7 @@ function showTable(sess, { revealAll = false } = {}) {
         <div class="zoom-card"><div class="zc" id="zc"><img class="still ${c.reversed ? "rev" : ""}" src="../assets/cards/${c.stem}.jpg" alt=""></div></div>
         <div class="zoom-info">
           <h2>${esc(d.nameZh)} <small>${esc(d.nameEn)}</small></h2>
+          <div class="zoom-motion"></div>
           <p><span class="tag ${c.reversed ? "rev" : ""}">${c.reversed ? "逆位" : "正位"}</span> · 第 ${i + 1} 位「${esc(shortName(spread, i, sess.time))}」：${esc(p.meaning)}</p>
           <p class="muted">${d.arcana === "major" ? "大阿卡纳 " + esc(d.number) : "小阿卡纳 · " + SUIT[d.suit]} · 元素 ${esc(d.element)} · ${esc(d.astrology)}</p>
           <p class="muted">${esc(d.intro || d.imagery)}</p>
@@ -446,9 +531,32 @@ function showTable(sess, { revealAll = false } = {}) {
             </div>`).join("")}
         </div>
       </div>`, "wide");
-    let inst = null;
-    mountCard($("#zc", box), c, { meshScale: 1, maxDpr: 2 }).then(x => { inst = x; if (modal.classList.contains("hidden")) x.destroy(); });
-    onModalClose = () => { if (inst) { inst.destroy(); S.instances = S.instances.filter(x => x !== inst); } };
+    const target = $("#zc", box), controls = $(".zoom-motion", box);
+    for (const other of S.instances) other.pause();
+    let inst;
+    const dispose = () => {
+      if (!inst) return;
+      inst.destroy();
+      S.instances = S.instances.filter(x => x !== inst);
+    };
+    onModalClose = () => {
+      dispose();
+      for (const other of S.instances) other.resume();
+    };
+    mountCard(target, c, { meshScale: 1, maxDpr: 2, zoom: true }).then(async x => {
+      if (!x) return;
+      inst = x;
+      if (!target.isConnected) return dispose();
+      await inst.ready;
+      if (!target.isConnected || !inst.profile) return;
+      CardMotion.bind(controls, inst, motion => {
+        for (const other of S.instances) {
+          if (other !== inst && other.stem === c.stem) other.setMotion(motion);
+        }
+      });
+    }).catch(err => {
+      if (target.isConnected && !inst) { toast("动效加载失败，已显示原图"); console.warn(err.message); }
+    });
   }
 
   renderCardList(); renderReadCtl(); markNext();
@@ -460,23 +568,24 @@ function showTable(sess, { revealAll = false } = {}) {
 function openHistory() {
   const render = () => {
     const list = Hist.list();
-    const box = openModal(`<h2>占卜记录</h2>
+    const box = openModal(`<h2>占卜记录</h2>${list.length ? '<button id="exportHistory">导出全部记录（含私密对话）</button>' : ""}
       ${list.length ? `<ul class="hist">${list.map(e => {
         const sp = S.spreads.find(s => s.id === e.spreadId);
         const names = e.cards.map(c => S.deckMap[c.stem].nameZh + (c.reversed ? "(逆)" : "")).join("、");
-        return `<li data-id="${e.id}">
+        return `<li data-id="${esc(e.id)}">
           <div class="h-main"><b>${esc(e.question?.trim() || "综合运势")}</b>
             <div class="muted small">${new Date(e.time).toLocaleString("zh-CN")} · ${esc(sp?.name || e.spreadId)} · ${esc(e.personaIcon || "")} ${esc(e.personaName || "")}</div>
             <div class="small">${esc(names)}</div></div>
           <div class="h-act"><button class="open">打开</button><button class="del">删除</button></div></li>`;
       }).join("")}</ul>` : `<p class="muted">还没有占卜记录。</p>`}`);
+    $("#exportHistory", box)?.addEventListener("click", () => download("tarot-history.json", JSON.stringify(list)));
     $$(".hist li", box).forEach(li => {
-      $(".open", li).onclick = () => {
-        const e = Hist.get(li.dataset.id); closeModal();
+      $(".open", li).onclick = withStorage(() => {
+        const e = Hist.get(li.dataset.id); if (!e) return render(); closeModal();
         e.turns.forEach(t => { t.streaming = false; });
         showTable(e, { revealAll: true });
-      };
-      $(".del", li).onclick = () => { if (confirm("删除这条占卜记录？")) { Hist.remove(li.dataset.id); render(); } };
+      });
+      $(".del", li).onclick = withStorage(() => { if (confirm("删除这条占卜记录？")) { Hist.remove(li.dataset.id); render(); } });
     });
   };
   render();
@@ -489,24 +598,19 @@ async function refreshStatus() {
 }
 
 function openSettings() {
-  const render = () => {
-    const cur = model(), groups = {};
-    for (const m of S.status.models) (groups[m.providerName] ||= []).push(m);
-    const opts = Object.entries(groups).map(([g, ms]) => `<optgroup label="${esc(g)}">${ms.map(m =>
-      `<option value="${esc(m.key)}" ${m.key === cur ? "selected" : ""} ${m.hasKey ? "" : "disabled"}>${esc(m.name)}${m.key === S.status.default ? "（默认）" : ""}${m.hasKey ? "" : "（未配置 Key）"}${m.note ? " · " + esc(m.note) : ""}</option>`).join("")}</optgroup>`).join("");
-    const box = openModal(`<h2>设置</h2>
-      <label class="row"><input type="checkbox" id="sRev" ${S.settings.allowReversed ? "checked" : ""}> 启用逆位（每张牌独立 50% 概率）</label>
-      <label class="row">AI 模型
-        <select id="sModel" ${S.status.models.length ? "" : "disabled"}>${opts || `<option>（无可用模型）</option>`}</select>
-        <button id="sReload" title="重新读取 models.json">刷新</button></label>
-      ${S.status.error ? `<p class="err small">${esc(S.status.error)}</p>` : ""}
-      <p class="muted small">模型清单来自项目根目录 <code>models.json</code>：按厂商填写 <code>baseUrl</code>（OpenAI 兼容接口）、<code>apiKeyEnv</code>（.env 中的变量名）与 <code>models</code>，设 <code>"enabled": false</code> 可隐藏。修改 models.json 后点「刷新」即可；新增或修改 .env 中的 Key 需重启服务。Key 只保存在本机，不会发送到浏览器。</p>`);
-    $("#sRev", box).onchange = e => { S.settings.allowReversed = e.target.checked; saveSettings(); };
-    $("#sModel", box).onchange = e => { S.settings.model = e.target.value; saveSettings(); };
-    $("#sReload", box).onclick = async e => { e.preventDefault(); await refreshStatus(); render(); toast(`已加载 ${S.status.models.length} 个模型`); };
-  };
-  render();
-  onModalClose = () => { if (view.classList.contains("home")) showHome(); };
+  const box = openModal(`<h2>设置</h2>
+    <label class="row"><input type="checkbox" id="sRev" ${S.settings.allowReversed ? "checked" : ""}> 启用逆位（每张牌独立 50% 概率）</label>
+    <div id="connections"></div>`, "settings");
+  $("#sRev", box).onchange = e => { S.settings.allowReversed = e.target.checked; saveSettings(); };
+  showConnections($("#connections", box), {
+    status: S.status, selected: model(), esc,
+    onChange(status, key) {
+      S.status = status;
+      if (key != null) { S.settings.model = key; saveSettings(); }
+      refreshTable?.();
+    },
+  });
+  onModalClose = () => { if (view.classList.contains("home")) showHome(); else refreshTable?.(); };
 }
 
 // ---------- 人设管理 ----------
@@ -517,7 +621,7 @@ function openPersonaManager() {
     const tpl = P.getTemplates(), custom = P.getCustom(), all = [...tpl, ...custom];
     const sel = editing || all.find(p => p.id === selId) || tpl[0];
     const activeId = P.getActive().id;
-    const item = p => `<li class="${p.id === sel.id ? "sel" : ""}" data-id="${p.id}"><span class="ic">${esc(p.icon)}</span>${esc(p.name)}${p.id === activeId ? `<span class="tag">使用中</span>` : ""}</li>`;
+    const item = p => `<li class="${p.id === sel.id ? "sel" : ""}" data-id="${esc(p.id)}"><span class="ic">${esc(p.icon)}</span>${esc(p.name)}${p.id === activeId ? `<span class="tag">使用中</span>` : ""}</li>`;
     const box = openModal(`
       <div class="pm">
         <div class="pm-list">
@@ -547,22 +651,22 @@ function openPersonaManager() {
     };
 
     const ed = $(".pm-edit", box);
-    $("#useBtn", ed)?.addEventListener("click", () => { P.setActive(sel.id); refreshPersonaChip(); toast(`已切换为「${sel.name}」`); render(); });
-    $("#dupBtn", ed)?.addEventListener("click", () => { const c = P.duplicate(sel); selId = c.id; editing = null; render(); });
+    $("#useBtn", ed)?.addEventListener("click", withStorage(() => { P.setActive(sel.id); refreshPersonaChip(); toast(`已切换为「${sel.name}」`); render(); }));
+    $("#dupBtn", ed)?.addEventListener("click", withStorage(() => { const c = P.duplicate(sel); selId = c.id; editing = null; render(); }));
     $("#editBtn", ed)?.addEventListener("click", () => { editing = structuredClone(sel); render(); });
-    $("#delBtn", ed)?.addEventListener("click", () => {
+    $("#delBtn", ed)?.addEventListener("click", withStorage(() => {
       if (!confirm(`删除「${sel.name}」？`)) return;
       P.removeCustom(sel.id); refreshPersonaChip(); selId = P.getActive().id; editing = null; render();
-    });
+    }));
     $("#cancelBtn", ed)?.addEventListener("click", () => { editing = null; render(); });
     $("#previewBtn", ed)?.addEventListener("click", () => { if (editing) editing = readForm(ed, editing); preview = !preview; render(); });
-    $("#saveBtn", ed)?.addEventListener("click", () => {
+    $("#saveBtn", ed)?.addEventListener("click", withStorage(() => {
       const p = readForm(ed, editing);
       const saved = P.upsertCustom(p);
       selId = saved.id; editing = null;
       if (p.isNew) P.setActive(saved.id);
       refreshPersonaChip(); toast("已保存"); render();
-    });
+    }));
     const extra = $("#fExtra", ed);
     if (extra) extra.oninput = () => { $("#extraCount", ed).textContent = `${extra.value.length} / ${P.EXTRA_MAX}`; };
     const dir = $("#fDir", ed);
@@ -656,11 +760,16 @@ async function runDemo(spreadId) {
   const deck = Draw.shuffleDeck(S.deck, true);
   const t0 = performance.now();
   showTable({ id: "demo", time: Date.now(), spreadId: spread.id, question: "自检", cards: deck.slice(0, spread.positions.length), turns: [], messages: null }, { revealAll: true });
-  while (S.instances.length < spread.positions.length) await sleep(50);
+  const demoTable = $("#table");
+  while (S.instances.length < spread.positions.length) {
+    if (!demoTable.isConnected || performance.now() - t0 > 30000) return;
+    await sleep(50);
+  }
   await Promise.all(S.instances.map(i => i.ready));
   const readyMs = Math.round(performance.now() - t0);
   let frames = 0; const f0 = performance.now();
   await new Promise(res => { const tick = () => { frames++; performance.now() - f0 < 3000 ? requestAnimationFrame(tick) : res(); }; requestAnimationFrame(tick); });
+  if (!demoTable.isConnected) return;
   const fps = Math.round(frames / ((performance.now() - f0) / 1000));
   const src = S.instances.map(i => i.source).join(",");
   const out = document.createElement("div"); out.id = "demoResult";

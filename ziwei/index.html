@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <title>紫微斗数 · 塔罗之间</title>
+  <link rel="icon" href="vendor/orbit.svg">
+  <link rel="preload" as="image" href="vendor/layout-grid.svg" crossorigin>
+  <link rel="preload" as="image" href="vendor/list-tree.svg" crossorigin>
+  <link rel="preload" as="image" href="vendor/calendar-days.svg" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/iztro-2.7.1.min.js" defer></script>
+  <script type="module" src="main.mjs"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a href="../app/" class="back" aria-label="返回塔罗之间" title="返回塔罗之间"><i class="icon back-icon"></i><span>塔罗之间</span></a>
+      <h1><i class="icon orbit"></i>紫微斗数</h1>
+      <span class="private">本机计算 · 不保存资料</span>
+      <button class="text-btn" id="rules-open" aria-haspopup="dialog"><i class="icon book"></i>排盘规则</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <form id="birth" autocomplete="off" novalidate>
+      <div class="fields">
+        <fieldset><legend>性别</legend>
+          <div class="segments">
+            <label><input type="radio" name="gender" value="男"><span>男</span></label>
+            <label><input type="radio" name="gender" value="女" checked><span>女</span></label>
+          </div>
+        </fieldset>
+        <fieldset><legend>历法</legend>
+          <div class="segments">
+            <label><input type="radio" name="calendar" value="solar" checked><span>公历</span></label>
+            <label><input type="radio" name="calendar" value="lunar"><span>农历</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="date-field"><legend>出生日期</legend>
+          <div class="date-parts">
+            <label><input id="year" aria-label="出生年" inputmode="numeric" maxlength="4" value="1992">年</label>
+            <label><input id="month" aria-label="出生月" inputmode="numeric" maxlength="2" value="09">月</label>
+            <label><input id="day" aria-label="出生日" inputmode="numeric" maxlength="2" value="06">日</label>
+            <label class="check" id="leap-field" hidden><input id="leap" type="checkbox">闰月</label>
+          </div>
+        </fieldset>
+        <label class="field">出生时间（当地钟表）<input type="time" id="time" value="16:00" required></label>
+        <label class="field">子时换日<select id="divide">
+          <option value="forward">23:00 子初</option><option value="current">00:00 子正</option>
+        </select></label>
+      </div>
+      <div id="solar-fields">
+        <fieldset><legend>校时方式</legend>
+          <div class="segments">
+            <label><input type="radio" name="locationMode" value="search" checked><span>按出生地</span></label>
+            <label><input type="radio" name="locationMode" value="manual"><span>手动校正</span></label>
+          </div>
+        </fieldset>
+        <div id="place-search">
+          <div class="field place-picker">
+            <label for="birthplace">出生地（选填）</label>
+            <input id="birthplace" type="search" placeholder="搜索城市或区县，如开封、杞县" maxlength="64"
+              autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
+              aria-controls="place-options" aria-describedby="place-status">
+            <ul id="place-options" role="listbox" aria-label="匹配的出生地" hidden></ul>
+          </div>
+          <p id="place-status" role="status">选中地区自动校时，留空按钟表时间。</p>
+        </div>
+        <div id="manual-location" hidden>
+          <label class="field">出生地经度（°）<input type="number" step="any" min="-180" max="180" placeholder="东正西负" id="longitude"></label>
+          <label class="field">UTC 偏移（小时）<input type="number" step="any" min="-12" max="14" value="8" id="offset"></label>
+          <p>填写出生当时的时区，含夏令时。</p>
+        </div>
+        <label class="check solar-switch"><input id="solar-time" type="checkbox" aria-controls="time-preview">使用真太阳时</label>
+      </div>
+      <div class="review">
+        <div id="time-preview" role="status" aria-atomic="true"></div>
+        <p id="birth-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="compute">确认排盘<i class="icon next"></i></button>
+      </div>
+    </form>
+    <noscript>排盘需要启用 JavaScript。</noscript>
+    <section id="result" hidden>
+      <div class="strip">
+        <div class="tabs" role="tablist" aria-label="排盘视图">
+          <button id="tab-chart" role="tab" aria-controls="chart" aria-selected="true"><i class="icon grid"></i>本命盘</button>
+          <button id="tab-flights" role="tab" aria-controls="flights" aria-selected="false" tabindex="-1"><i class="icon tree"></i>四化飞星</button>
+          <button id="tab-periods" role="tab" aria-controls="periods" aria-selected="false" tabindex="-1"><i class="icon calendar"></i>运限</button>
+        </div>
+        <div id="stamp" role="status"></div>
+      </div>
+      <div id="calibration"></div>
+      <section id="chart" role="tabpanel" aria-labelledby="tab-chart">
+        <div class="board" id="board" role="group" aria-label="本命十二宫">
+          <div class="center">
+            <canvas id="compass" aria-hidden="true"></canvas>
+            <div id="facts"></div>
+          </div>
+        </div>
+        <aside id="inspector" aria-live="polite"></aside>
+      </section>
+      <section id="flights" role="tabpanel" aria-labelledby="tab-flights" hidden>
+        <h2>十二宫飞化</h2>
+        <div id="flight-table"></div>
+      </section>
+      <section id="periods" role="tabpanel" aria-labelledby="tab-periods" hidden>
+        <form id="query" autocomplete="off" novalidate>
+          <label class="field">查询日期（公历）<input type="date" id="target-date" min="1900-01-01" max="2100-12-31" required></label>
+          <label class="field">时间<input type="time" id="target-time" required></label>
+          <button class="primary" type="submit">查询<i class="icon next"></i></button>
+          <p id="scope" role="status"></p>
+        </form>
+        <div id="period-table"></div>
+      </section>
+    </section>
+    <footer>传统术数排盘，供文化研究与参考。<span>iztro 2.7.1 · 通用盘</span></footer>
+  </main>
+  <dialog id="rules" aria-labelledby="rules-title">
+    <h2 id="rules-title">排盘规则</h2>
+    <dl>
+      <dt>历法与换日</dt><dd>公历与农历换算采用中国历法，正月初一换年。闰月初一至十五按本月，十六起按次月安命身宫。子初在 23:00 换日，子正在 00:00 换日。</dd>
+      <dt>真太阳时</dt><dd>填写出生时当地的钟表时间，不要预先校正。选中出生地后，按经度差和近似均时差自动校正，再按子时规则确定入盘日期。取消勾选则使用原钟表时间。运限查询时间按输入的当地时间计算。</dd>
+      <dt>出生地</dt><dd>离线地名库（tmap-citycoordinate 1.0.1，2023 年）采用地区代表经度，默认北京时间 UTC+8。地名变更、历史时区或夏令时可能造成偏差，可手动校正。计算不需要纬度。</dd>
+      <dt>安星与飞化</dt><dd>采用 iztro 通用安星及十干四化表。命主取命宫地支，身主取年支。↓ 表示本宫自化，↑ 表示对宫引化。空宫不移入对宫主星。杂曜、亮度、四化与其他流派可能不同。</dd>
+      <dt>运限</dt><dd>虚岁按农历年计算，查询范围为 1 至 120 虚岁。起大限前列童限。流年按太岁地支定位，流月、流日、流时取各层命宫。</dd>
+    </dl>
+    <button id="rules-close" class="primary">关闭</button>
+  </dialog>
+</body>
+</html>

@@ -1,6 +1,9 @@
 Live2DCard.register("RWSa-S-10", () => {
   // 黎明：约 14 秒一个周期，缓慢变亮再缓慢回落
-  const dawn = e => { const k = .5 - .5 * Math.cos(e.t * 2 * Math.PI / 14); return k * k * (3 - 2 * k); };
+  const dawn = e => {
+    const k = .5 - .5 * Math.cos(e.t * 2 * Math.PI / 14);
+    return k * k * (3 - 2 * k) * e.amp + (e.pulse || 0) * 1.25;
+  };
   // 水面波光：位于剑身之间的空隙
   const GLINTS = [
     [95, 1200], [280, 1215], [420, 1190], [480, 1240], [560, 1205], [670, 1230], [690, 1300],
@@ -21,7 +24,7 @@ Live2DCard.register("RWSa-S-10", () => {
         const k = Math.max(0, Math.sin(e.t * .9 + i * 2.17));
         const a = (.12 + .1 * dawn(e)) * k * k;
         if (a < .01) return;
-        const dx = 3 * Math.sin(e.t * .5 + i), L = 8 + 6 * k;
+        const dx = 3 * Math.sin(e.t * .5 + i), L = 8 + 6 * k + 14 * (e.pulse || 0);
         const gr = g.createLinearGradient(x + dx - L, y, x + dx + L, y);
         gr.addColorStop(0, "rgba(240,250,255,0)"); gr.addColorStop(.5, `rgba(240,250,255,${a})`); gr.addColorStop(1, "rgba(240,250,255,0)");
         g.fillStyle = gr; g.beginPath(); g.ellipse(x + dx, y, L, 1.5, 0, 0, 7); g.fill();

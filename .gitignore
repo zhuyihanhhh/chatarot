@@ -1,2 +1,5 @@
 .env
+models.local.json
+*.chatarot.local
+*.chatarot.local.*
 node_modules/

@@ -1,0 +1,28 @@
+.motion {
+  margin: 12px 0; padding: 8px 0; border-block: 1px solid rgba(227,194,122,.24);
+  color: #ebdfc9; font: 14px/1.5 system-ui, sans-serif; letter-spacing: 0;
+}
+.motion-bar { display: flex; gap: 6px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.motion button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font: inherit; color: inherit; border: 0; border-radius: 6px;
+  background: transparent; padding: 6px 9px; min-height: 36px; cursor: pointer;
+}
+.motion .motion-play { color: #f3d48f; font-weight: 600; }
+.motion .motion-toggle { color: #a9ddd3; }
+.motion .motion-toggle[aria-expanded=true], .motion button:hover:not(:disabled) { background: rgba(159,222,210,.12); }
+.motion :disabled { opacity: .5; cursor: default; }
+.motion :focus-visible { outline: 2px solid #a9ddd3; outline-offset: 2px; }
+.motion-panel { padding: 8px 6px 0; }
+.motion-mode { display: flex; padding: 3px; margin-bottom: 8px; border-radius: 8px; background: rgba(0,0,0,.32); }
+.motion-mode button { flex: 1; padding: 4px; min-height: 32px; }
+.motion-mode button[aria-pressed=true] { color: #b7ecdf; background: #254641; }
+.motion label { display: grid; grid-template-columns: auto minmax(0, 1fr) 4em; gap: 12px; align-items: center; min-height: 34px; }
+.motion input[type=range] { width: 100%; margin: 0; padding: 0; border: 0; background: transparent; accent-color: #dfbd78; height: 28px; }
+.motion input:enabled { cursor: pointer; }
+.motion output { color: #f3d48f; font-variant-numeric: tabular-nums; text-align: right; }
+.motion .motion-reset, .motion-status { color: #c2b9ae; font-size: 13px; }
+.motion-status.unsaved { color: #ffb8a4; }
+@media (pointer: coarse) {
+  .motion label, .motion button { min-height: 40px; }
+}

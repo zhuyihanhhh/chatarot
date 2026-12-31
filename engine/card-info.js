@@ -31,6 +31,7 @@
       <h1>${esc(c.nameZh)}</h1>
       <div class="ci-en">${esc(c.nameEn)}</div>
     </header>
+    <div id="cardMotion"></div>
     <dl class="ci-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     <section><h3>牌面介绍</h3><p>${esc(c.intro || c.imagery)}</p></section>
     ${c.symbols && c.symbols.length ? `<section><h3>画面象征</h3><ul class="ci-sym">${c.symbols.map(s => `<li><b>${esc(s.name)}</b>${esc(s.meaning)}</li>`).join("")}</ul></section>` : ""}
@@ -47,6 +48,9 @@
   col.append(stage, hint);
   page.append(col, aside);
   document.body.classList.add("with-info");
+  Live2DCard.single.ready.then(inst => {
+    if (inst.profile) CardMotion.bind(aside.querySelector('#cardMotion'), inst);
+  }, () => {});
 
   const show = document.createElement("button");
   show.className = "ci-show"; show.textContent = "说明";

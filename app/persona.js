@@ -89,15 +89,17 @@ export function normalize(raw) {
   p.icon = str("icon", 4) || DEFAULT.icon;
   p.description = str("description", 120);
   for (const k of ["school", "reversalMethod", "tone", "length"]) {
-    if (r[k] != null && !(r[k] in DIMENSIONS[k].options)) w.push(k);
-    p[k] = r[k] in DIMENSIONS[k].options ? r[k] : DEFAULT[k];
+    const valid = typeof r[k] === "string" && Object.hasOwn(DIMENSIONS[k].options, r[k]);
+    if (r[k] != null && !valid) w.push(k);
+    p[k] = valid ? r[k] : DEFAULT[k];
   }
   const d = Number(r.directness);
   if (r.directness != null && !(d >= 1 && d <= 5)) w.push("directness");
   p.directness = d >= 1 && d <= 5 ? Math.round(d) : DEFAULT.directness;
   p.address = str("address", 12).trim() || DEFAULT.address;
-  if (r.focus != null && !Array.isArray(r.focus)) w.push("focus");
-  p.focus = Array.isArray(r.focus) ? [...new Set(r.focus.filter(f => f in FOCUS))] : [...DEFAULT.focus];
+  const validFocus = f => typeof f === "string" && Object.hasOwn(FOCUS, f);
+  if (r.focus != null && (!Array.isArray(r.focus) || !r.focus.every(validFocus))) w.push("focus");
+  p.focus = Array.isArray(r.focus) ? [...new Set(r.focus.filter(validFocus))] : [...DEFAULT.focus];
   p.output = {};
   for (const k of Object.keys(OUTPUTS)) p.output[k] = typeof r.output?.[k] === "boolean" ? r.output[k] : DEFAULT.output[k];
   if (typeof r.extra === "string" && r.extra.length > EXTRA_MAX) w.push("extra（已截断至 800 字）");
@@ -155,8 +157,10 @@ export const saveCustom = list => localStorage.setItem(KEY, JSON.stringify(list.
 export const allPersonas = () => [...templates, ...getCustom()];
 
 export function getActive() {
-  const id = localStorage.getItem(ACTIVE), all = allPersonas();
-  return all.find(p => p.id === id) || templates[0];
+  try {
+    const id = localStorage.getItem(ACTIVE);
+    return allPersonas().find(p => p.id === id) || templates[0];
+  } catch { return templates[0]; }
 }
 export const setActive = id => localStorage.setItem(ACTIVE, id);
 
@@ -192,7 +196,7 @@ export function importPersonas(text) {
     const { persona, warnings: w } = normalize(raw);
     if (w.length) warnings.push(`「${persona.name}」字段已修正：${w.join("、")}`);
     persona.builtin = false;
-    if (templates.some(t => t.id === persona.id) || list.some(x => x.id === persona.id)) persona.id = newId();
+    persona.id = newId();
     list.push(persona); imported++;
   }
   saveCustom(list);

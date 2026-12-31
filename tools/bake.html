@@ -33,7 +33,16 @@ async function bake(stem, force) {
   const cfg = Live2DCard.rig(stem), hash = Live2DCard.rigHash(cfg);
   if (!force) {
     const r = await fetch(`../assets/baked/${stem}/meta.json`, { cache: "no-cache" });
-    if (r.ok && (await r.json()).hash === hash) { log(`${stem}  已是最新，跳过`); return; }
+    const meta = r.ok ? await r.json().catch(() => null) : null;
+    if (meta?.hash === hash && meta.layers?.length === cfg.layers.length + 1) {
+      const valid = await Promise.all(meta.layers.map(async (layer, i) => {
+        const file = i ? "l" + i + ".webp" : "plate.webp";
+        if (layer?.file !== file || layer.name !== (i ? cfg.layers[i - 1].name : "plate")) return false;
+        const image = await fetch(`../assets/baked/${stem}/${file}`, { method: "HEAD", cache: "no-store" });
+        return image.ok && Number(image.headers.get("Content-Length")) > 0;
+      }));
+      if (valid.every(Boolean)) { log(`${stem}  已是最新，跳过`); return; }
+    }
   }
   const t0 = performance.now();
   const img = await Live2DCard.loadImage(`../assets/cards/${stem}.jpg`);

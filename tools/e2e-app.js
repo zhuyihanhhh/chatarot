@@ -10,6 +10,11 @@ window.runE2E = async () => {
     // 1. 选牌阵 + 提问
     $('.spread[data-id="three"]').click();
     $("#q").value = "这份新工作适合我吗？";
+    $("#q").dispatchEvent(new Event("input"));
+    for (const id of ["#btnSettings", "#btnPersona"]) {
+      $(id).click(); $(".modal-x").click();
+      ok($("#q").value === "这份新工作适合我吗？", id + " 关闭后保留草稿");
+    }
     $("#go").click();
     await waitFor(() => $("#again"), 5000, "shuffle");
     $("#again").click(); await sleep(300); $("#done").click();
@@ -33,6 +38,7 @@ window.runE2E = async () => {
     await waitFor(() => S.instances.length === 3, 5000, "mount3");
     await Promise.all(S.instances.map(i => i.ready));
     ok(S.instances.every(i => i.source === "baked"), "全部使用烘焙资源");
+    await waitFor(() => $$(".front.live").length === 3, 10000, "first draw: " + S.instances.map(i => i.stem + "/" + i.source).join(","));
     ok($$(".front.live").length === 3, "Live2D 全部就绪");
     // 3. 解读（mock）
     await waitFor(() => $("#readBtn"), 3000, "readBtn");
